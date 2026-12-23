@@ -1,1 +1,56 @@
+# ហ្វាល់នេះសម្រាប់កែ mission (ប្រើ space, កុំប្រើ Tab)
+# type: BREAK = កាប់/ជីក, KILL = សម្លាប់, FISH = ស្ទូចត្រី, XP_LEVEL = ត្រូវមាន XP level
+# កែរួច វាយក្នុងហ្គេម: /loyaltyup reload
 
+messages:
+  header: "&6--- Missions: %level% ---"
+  mission-done: "&aMission complete: %mission%"
+  level-up: "&b&lLEVEL UP! &fYou finished %level%"
+  max-level: "&eYou have finished all levels!"
+  no-permission: "&cYou do not have permission."
+
+levels:
+  1:
+    name: "Level 1"
+    missions:
+      wood:
+        label: "Chop wood"
+        type: BREAK
+        targets: ["*_LOG"]
+        amount: 50
+      stone:
+        label: "Mine stone"
+        type: BREAK
+        targets: [STONE, DEEPSLATE]
+        amount: 50
+      zombie:
+        label: "Kill zombies"
+        type: KILL
+        targets: [ZOMBIE]
+        amount: 50
+      xp:
+        label: "Reach XP level"
+        type: XP_LEVEL
+        amount: 30
+    rewards:
+      - "give %player% diamond 5"
+  2:
+    name: "Level 2"
+    missions:
+      iron:
+        label: "Mine iron ore"
+        type: BREAK
+        targets: [IRON_ORE, DEEPSLATE_IRON_ORE]
+        amount: 32
+      skeleton:
+        label: "Kill skeletons"
+        type: KILL
+        targets: [SKELETON]
+        amount: 30
+      fish:
+        label: "Catch fish"
+        type: FISH
+        targets: [COD, SALMON]
+        amount: 20
+    rewards:
+      - "give %player% diamond 10"
