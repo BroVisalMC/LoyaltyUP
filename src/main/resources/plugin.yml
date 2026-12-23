@@ -1,1 +1,11 @@
-
+name: LoyaltyUP
+version: '1.0'
+main: me.loyaltymc.loyaltyup.LoyaltyUP
+api-version: '1.21'
+commands:
+  loyaltyup:
+    description: Show missions and level up
+    usage: /loyaltyup
+permissions:
+  loyaltyup.admin:
+    default: op
