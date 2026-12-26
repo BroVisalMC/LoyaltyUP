@@ -10,6 +10,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Enemy;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
@@ -23,10 +24,17 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.Sound;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemFlag;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -101,6 +109,7 @@ public class LoyaltyUP extends JavaPlugin implements Listener {
 
     private boolean exists(String type, String target) {
         if (type.equals("KILL")) {
+            if (target.equals("MONSTER")) return true; // any hostile mob
             for (EntityType e : EntityType.values()) {
                 if (matches(target, e.name())) return true;
             }
@@ -130,13 +139,13 @@ public class LoyaltyUP extends JavaPlugin implements Listener {
         return p.getUniqueId() + ".progress." + id;
     }
 
-    private void addProgress(Player p, String type, String name) {
+    private void addProgress(Player p, String type, String name, boolean monster) {
         if (p.getGameMode() == GameMode.CREATIVE) return;
         ConfigurationSection missions = getMissions(p);
         if (missions == null) return;
         for (String id : missions.getKeys(false)) {
             if (!type.equals(missions.getString(id + ".type"))) continue;
-            boolean match = missions.getStringList(id + ".targets").stream().anyMatch(t -> matches(t, name));
+            boolean match = missions.getStringList(id + ".targets").stream().anyMatch(t -> matches(t, name) || (monster && t.equals("MONSTER")));
             if (!match) continue;
             int amount = missions.getInt(id + ".amount");
             int now = data.getInt(progressPath(p, id));
@@ -184,19 +193,21 @@ public class LoyaltyUP extends JavaPlugin implements Listener {
             b.getChunk().getPersistentDataContainer().remove(key);
             return;
         }
-        addProgress(e.getPlayer(), "BREAK", b.getType().name());
+        addProgress(e.getPlayer(), "BREAK", b.getType().name(), false);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(EntityDeathEvent e) {
         Player killer = e.getEntity().getKiller();
-        if (killer != null) addProgress(killer, "KILL", e.getEntityType().name());
+        if (killer != null) {
+            addProgress(killer, "KILL", e.getEntityType().name(), e.getEntity() instanceof Enemy);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onFish(PlayerFishEvent e) {
         if (e.getState() == PlayerFishEvent.State.CAUGHT_FISH && e.getCaught() instanceof Item item) {
-            addProgress(e.getPlayer(), "FISH", item.getItemStack().getType().name());
+            addProgress(e.getPlayer(), "FISH", item.getItemStack().getType().name(), false);
         }
     }
 
@@ -229,32 +240,124 @@ public class LoyaltyUP extends JavaPlugin implements Listener {
             return true;
         }
 
-        int level = getLevel(p);
+        openMenu(p);
+        return true;
+    }
+
+    // ---------- Mission menu (GUI) ----------
+
+    private static class Menu implements InventoryHolder {
+        private Inventory inventory;
+        private int buttonSlot;
+        private int level;
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+    }
+
+    private int progressOf(Player p, ConfigurationSection missions, String id) {
+        return "XP_LEVEL".equals(missions.getString(id + ".type"))
+                ? p.getLevel()
+                : data.getInt(progressPath(p, id));
+    }
+
+    private boolean isComplete(Player p, ConfigurationSection missions) {
+        return missions.getKeys(false).stream()
+                .allMatch(id -> progressOf(p, missions, id) >= missions.getInt(id + ".amount"));
+    }
+
+    private void openMenu(Player p) {
         ConfigurationSection missions = getMissions(p);
         if (missions == null) {
             send(p, "max-level");
-            return true;
+            return;
         }
+        int level = getLevel(p);
+        String name = levels.getString("levels." + level + ".name", "Level " + level);
+        int size = missions.getKeys(false).size() <= 7 ? 27 : 54;
 
-        boolean complete = true;
-        List<String> lines = new ArrayList<>();
+        Menu menu = new Menu();
+        menu.level = level;
+        menu.buttonSlot = size - 5;
+        menu.inventory = Bukkit.createInventory(menu, size, color("&8LoyaltyUP - " + name));
+
+        menu.inventory.setItem(4, item(Material.NETHER_STAR, "&6&l" + name, List.of()));
+
+        int slot = 10;
         for (String id : missions.getKeys(false)) {
+            if (slot > size - 11) break;
             int amount = missions.getInt(id + ".amount");
-            int now = "XP_LEVEL".equals(missions.getString(id + ".type"))
-                    ? p.getLevel()
-                    : data.getInt(progressPath(p, id));
-            if (now < amount) complete = false;
-            String mark = now >= amount ? "&a[OK] " : "&c[..] ";
-            lines.add(mark + "&f" + missions.getString(id + ".label", id)
-                    + " &7" + Math.min(now, amount) + "/" + amount);
+            int now = Math.min(progressOf(p, missions, id), amount);
+            boolean done = now >= amount;
+            int filled = (int) (10L * now / amount);
+            String bar = "&a" + "|".repeat(filled * 2) + "&7" + "|".repeat((10 - filled) * 2);
+            String label = missions.getString(id + ".label", id);
+            menu.inventory.setItem(slot, item(icon(missions, id),
+                    (done ? "&a&l" : "&e&l") + label,
+                    List.of("&f" + now + " / " + amount, bar, done ? "&aCOMPLETE" : "&cIn progress")));
+            slot++;
+            if (slot % 9 == 8) slot += 2; // skip the border
         }
 
-        if (!complete) {
-            send(p, "header", "%level%", levels.getString("levels." + level + ".name", "Level " + level));
-            lines.forEach(line -> p.sendMessage(color(line)));
-            return true;
-        }
+        boolean ready = isComplete(p, missions);
+        menu.inventory.setItem(menu.buttonSlot, ready
+                ? item(Material.EMERALD_BLOCK, "&a&lCLICK TO LEVEL UP", List.of())
+                : item(Material.BARRIER, "&cFinish all missions first", List.of()));
+        p.openInventory(menu.inventory);
+    }
 
+    // Uses "icon" from levels.yml, or picks one from the mission type
+    private Material icon(ConfigurationSection missions, String id) {
+        Material custom = Material.matchMaterial(missions.getString(id + ".icon", ""));
+        if (custom != null && custom.isItem()) return custom;
+
+        String type = missions.getString(id + ".type", "");
+        if (type.equals("XP_LEVEL")) return Material.EXPERIENCE_BOTTLE;
+        List<String> targets = missions.getStringList(id + ".targets");
+        if (type.equals("KILL")) {
+            Material egg = Material.matchMaterial(targets.get(0) + "_SPAWN_EGG");
+            return egg != null ? egg : Material.IRON_SWORD;
+        }
+        for (String target : targets) {
+            for (Material m : Material.values()) {
+                if (!m.name().startsWith("LEGACY_") && matches(target, m.name()) && m.isItem()) return m;
+            }
+        }
+        return Material.PAPER;
+    }
+
+    private ItemStack item(Material material, String name, List<String> lore) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        meta.setDisplayName(color(name));
+        meta.setLore(lore.stream().map(this::color).toList());
+        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    // Players cannot take items out of the menu
+    @EventHandler
+    public void onClick(InventoryClickEvent e) {
+        if (!(e.getView().getTopInventory().getHolder() instanceof Menu menu)) return;
+        e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player p) || e.getRawSlot() != menu.buttonSlot) return;
+        if (menu.level != getLevel(p)) return;
+        ConfigurationSection missions = getMissions(p);
+        if (missions == null || !isComplete(p, missions)) return;
+        levelUp(p, missions);
+        Bukkit.getScheduler().runTask(this, () -> p.closeInventory());
+    }
+
+    @EventHandler
+    public void onDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof Menu) e.setCancelled(true);
+    }
+
+    private void levelUp(Player p, ConfigurationSection missions) {
+        int level = getLevel(p);
         String name = levels.getString("levels." + level + ".name", "Level " + level);
         // Reset XP to 0 if this level had an XP mission
         boolean hasXpMission = missions.getKeys(false).stream()
@@ -268,10 +371,10 @@ public class LoyaltyUP extends JavaPlugin implements Listener {
         dirty = true;
         saveData();
         send(p, "level-up", "%level%", name);
+        p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
         for (String reward : levels.getStringList("levels." + level + ".rewards")) {
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(), reward.replace("%player%", p.getName()));
         }
-        return true;
     }
 
     private String color(String text) {
